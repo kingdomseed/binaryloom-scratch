@@ -25,10 +25,10 @@ If `npx --yes wrangler whoami` on mac-mini says it is not logged in, stop and as
 
 ## Access
 
-- **Private (default).** The share opens only from a link with `?k=KEY`; without it the URL returns 404 and the share is not on the index. Anyone with the link can open and forward it, so it is not tied to a person. Say so when the content is sensitive.
-- **Public (`--public`).** Listed on the index, no key. Use only when Jason asked for a public page.
+- **Public (`--public`).** Listed on the index, no key. The default for anything Jason needs to read; always pass `--public`, because the script's own default is private.
+- **Private (no `--public`).** The share opens only from a link with `?k=KEY`; without it the URL returns 404 and the share is not on the index. Anyone with the link can open and forward it. Use only when the content is private (member data, secrets, unreleased business details) and Jason approves.
 
-Confirm the slug and title before `up`, and confirm before `--public`. Never upload secrets, credentials, or anything Jason did not ask to share.
+Never upload secrets, credentials, or member data to a public page.
 
 ## Upload
 
