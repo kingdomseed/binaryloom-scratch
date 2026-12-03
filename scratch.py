@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -200,6 +201,143 @@ def cmd_up(args: argparse.Namespace) -> None:
     if args.deploy:
         cmd_deploy(args, live_checks(slug))
     print(f"url: {url}")
+
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+GALLERY_STYLE = (
+    "body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0 auto;"
+    "max-width:1100px;padding:24px;color:#0B1114;background:#F4F6F7}"
+    "h2{margin-top:40px;border-top:1px solid #CFD4D6;padding-top:24px}"
+    "code{background:#E7ECEA;border-radius:4px;padding:0 4px}"
+    ".row{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin:16px 0}"
+    "figure{margin:0;max-width:100%}"
+    "img{border:1px solid #CFD4D6;border-radius:8px;background:#fff;max-width:100%;max-height:640px;width:auto;height:auto}"
+    "figcaption{font-size:13px;color:#5F6670}"
+)
+
+
+def inline_markdown(text: str) -> str:
+    text = html.escape(text, quote=False)
+    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", r'<img alt="\1" src="\2">', text)
+    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', text)
+
+
+def image_row(paths: list[str]) -> str:
+    figures = "".join(
+        f'<figure><img src="{html.escape(p)}" alt="{html.escape(p)}" loading="lazy">'
+        f"<figcaption>{html.escape(p.rsplit('.', 1)[0])}</figcaption></figure>"
+        for p in paths
+    )
+    return f'<div class="row">{figures}</div>'
+
+
+def render_gallery(readme: str, images: list[str]) -> tuple[str, str]:
+    """Render README.md as a page and return (title, html).
+
+    Each folder's images go at the end of the section whose heading names that
+    folder (as in "Board tray (`tray/*`)"); images the README embeds itself or
+    no heading names go in an Images section at the end.
+    """
+    folders: dict[str, list[str]] = {}
+    for path in images:
+        if f"]({path})" not in readme:
+            folders.setdefault(
+                path.rsplit("/", 1)[0] if "/" in path else "", []
+            ).append(path)
+    out: list[str] = []
+    title = ""
+    block: list[str] = []
+    list_tag = ""
+    pending: list[tuple[int, str]] = []
+
+    def close_block() -> None:
+        nonlocal list_tag
+        if block:
+            out.append(f"<p>{inline_markdown(' '.join(block))}</p>")
+            block.clear()
+        if list_tag:
+            out.append(f"</{list_tag}>")
+            list_tag = ""
+
+    def flush(level: int) -> None:
+        while pending and pending[-1][0] >= level:
+            out.append(image_row(folders.pop(pending.pop()[1])))
+
+    for line in readme.splitlines():
+        stripped = line.strip()
+        heading = re.match(r"(#{1,6})\s+(.*)", stripped)
+        item = re.match(r"(\d+\.|[-*])\s+(.*)", stripped)
+        if not stripped:
+            close_block()
+        elif heading:
+            close_block()
+            level, text = len(heading[1]), heading[2]
+            flush(level)
+            title = title or re.sub(r"[`*]", "", text)
+            out.append(f"<h{level}>{inline_markdown(text)}</h{level}>")
+            pending += [
+                (level, folder) for folder in folders if folder and f"{folder}/" in text
+            ]
+        elif item:
+            if block:
+                close_block()
+            tag = "ol" if item[1][0].isdigit() else "ul"
+            if list_tag != tag:
+                close_block()
+                out.append(f"<{tag}>")
+                list_tag = tag
+            out.append(f"<li>{inline_markdown(item[2])}</li>")
+        elif list_tag and line.startswith((" ", "\t")):
+            out[-1] = (
+                out[-1][: -len("</li>")] + " " + inline_markdown(stripped) + "</li>"
+            )
+        else:
+            if list_tag:
+                close_block()
+            block.append(stripped)
+    close_block()
+    flush(0)
+    if folders:
+        out.append("<h2>Images</h2>")
+        out += [image_row(paths) for _, paths in sorted(folders.items())]
+    page = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{html.escape(title)}</title><style>{GALLERY_STYLE}</style></head>"
+        f"<body>\n{chr(10).join(out)}\n</body></html>\n"
+    )
+    return title, page
+
+
+def cmd_gallery(args: argparse.Namespace) -> None:
+    src = Path(args.src).expanduser().resolve()
+    readme = src / "README.md"
+    if not readme.is_file():
+        sys.exit(
+            f"Error: {src} has no README.md.\n"
+            "  python3 scratch.py gallery --slug NAME --src /path/to/mock-folder"
+        )
+    images = sorted(
+        p.relative_to(src).as_posix()
+        for p in src.rglob("*")
+        if p.suffix.lower() in IMAGE_SUFFIXES
+        and not any(part.startswith(".") for part in p.relative_to(src).parts)
+    )
+    title, page = render_gallery(readme.read_text(), images)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(args.out).expanduser().resolve() if args.out else Path(tmp) / "page"
+        out.mkdir(parents=True, exist_ok=True)
+        for image in images:
+            (out / image).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src / image, out / image)
+        (out / "index.html").write_text(page)
+        print(f"rendered {len(images)} images into {out / 'index.html'}")
+        if args.out:
+            return
+        args.src, args.title = str(out), args.title or title
+        cmd_up(args)
 
 
 def cmd_down(args: argparse.Namespace) -> None:
@@ -416,6 +554,30 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--dry-run", action="store_true")
     up.add_argument("--no-deploy", action="store_true")
     up.set_defaults(func=cmd_up, deploy=True)
+
+    gallery = sub.add_parser(
+        "gallery",
+        help="Render a folder's README.md and its images as one page, then publish it like up",
+    )
+    gallery.add_argument("--slug", required=True)
+    gallery.add_argument(
+        "--src",
+        required=True,
+        help="Folder with README.md and images, in subfolders or not",
+    )
+    gallery.add_argument(
+        "--title", default="", help="Index title (default: the README's first heading)"
+    )
+    gallery.add_argument("--note", default=None, help="One-line description")
+    gallery.add_argument("--public", action="store_true", help="As for up")
+    gallery.add_argument(
+        "--out",
+        default="",
+        help="Write the page to this folder and stop; publish nothing",
+    )
+    gallery.add_argument("--dry-run", action="store_true")
+    gallery.add_argument("--no-deploy", action="store_true")
+    gallery.set_defaults(func=cmd_gallery, deploy=True)
 
     down = sub.add_parser(
         "down", help="Delete a share everywhere and verify it is gone"
