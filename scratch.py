@@ -165,6 +165,11 @@ def cmd_up(args: argparse.Namespace) -> None:
         sys.exit(f"Error: source not found: {src}")
     public, private = load_list(LIVE), load_list(PRIVATE)
     dest = ROOT / slug
+    if src == dest or dest in src.parents or src in dest.parents:
+        sys.exit(
+            f"Error: {src} overlaps the share folder {dest}, which up replaces.\n"
+            "  Copy the page somewhere else first, e.g. /tmp/NAME, and pass that as --src."
+        )
     access = "public" if args.public else "private (key link)"
     if args.dry_run:
         print(f"would replace {dest}/ with {src}")
