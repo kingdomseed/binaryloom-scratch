@@ -43,6 +43,14 @@ python3 scratch.py up --slug SLUG --src /absolute/path --title "Title" --note "O
 
 Give Jason the printed link. Do not paste a private link anywhere else, and do not put keys in commits, files, or issues.
 
+### Mockup galleries
+
+```bash
+python3 scratch.py gallery --slug SLUG --src /absolute/mock-folder
+```
+
+`gallery` renders the folder's `README.md` as the page and publishes it as `up` would (same `--title`, `--note`, `--public`, `--dry-run`, `--no-deploy`). Each subfolder's images go at the end of the section whose heading names the folder, as in `## Board tray (\`tray/*\`)`; images the README embeds with `![…](path)` stay where they are; any others go in an Images section at the end. The title defaults to the README's first heading. `--out DIR` writes the page to `DIR` and publishes nothing, to check it first.
+
 ## Verify
 
 `up`, `down`, and `revoke` check both hostnames themselves and exit non-zero on any mismatch:
